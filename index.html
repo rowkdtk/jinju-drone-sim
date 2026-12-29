@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+  />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>진주 남강 3D 드론 비행 시뮬레이터 V1</title>
+
+  <link rel="stylesheet" href="./css/style.css" />
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <canvas id="scene-canvas" aria-label="3D 드론 비행 화면"></canvas>
+
+    <!-- FPV 조준선 오버레이 -->
+    <div id="fpv-overlay" class="fpv-overlay hidden" aria-hidden="true">
+      <div class="fpv-reticle">
+        <span class="reticle-h left"></span>
+        <span class="reticle-dot"></span>
+        <span class="reticle-h right"></span>
+      </div>
+      <div class="fpv-badge">FPV CAM</div>
+    </div>
+
+    <!-- HUD 레이어 -->
+    <div id="hud" class="hud">
+      <!-- 상단 바 -->
+      <header class="hud-top">
+        <div class="hud-card telemetry-group">
+          <div class="metric">
+            <span class="metric-label">RING</span>
+            <span id="hud-ring" class="metric-value accent">0 / 10</span>
+          </div>
+          <div class="divider"></div>
+          <div class="metric">
+            <span class="metric-label">TIME</span>
+            <span id="hud-timer" class="metric-value mono">00:00.00</span>
+          </div>
+          <div class="divider"></div>
+          <div class="metric">
+            <span class="metric-label">BEST</span>
+            <span id="hud-best" class="metric-value mono">--:--.--</span>
+          </div>
+        </div>
+
+        <div class="hud-actions">
+          <div class="hud-card flight-readout">
+            <span id="hud-alt" class="readout-item mono">ALT 12.0m</span>
+            <span id="hud-spd" class="readout-item mono">0.0m/s</span>
+            <span id="hud-wind" class="readout-item mono">풍속 1.0</span>
+          </div>
+
+          <button id="btn-camera" class="hud-btn" type="button" title="카메라 전환 (C)">
+            <span id="btn-camera-label">3인칭</span>
+          </button>
+          <button id="btn-reset" class="hud-btn" type="button" title="코스 리셋 (R)">
+            리셋
+          </button>
+          <button id="btn-settings" class="hud-btn icon-btn" type="button" aria-label="설정 열기" title="설정">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 .92-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51.92H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- 다음 링 방향 안내 및 상태 알림 -->
+      <div class="hud-center-top">
+        <div id="next-ring-pill" class="next-ring-pill">
+          <span id="compass-arrow" class="compass-arrow" aria-hidden="true">▲</span>
+          <span id="next-ring-text">목표: 1번 링 · 35m</span>
+        </div>
+        <div id="hud-toast" class="hud-toast hidden" role="status" aria-live="polite"></div>
+      </div>
+
+      <!-- 완주 배너 -->
+      <div id="finish-banner" class="finish-banner hidden">
+        <div class="finish-card">
+          <div class="finish-title">코스 완주!</div>
+          <div id="finish-time" class="finish-time mono">00:00.00</div>
+          <div id="finish-best-note" class="finish-sub">최고기록 갱신</div>
+          <button id="btn-finish-reset" class="primary-btn" type="button">다시 비행 (R)</button>
+        </div>
+      </div>
+
+      <!-- 입력 게이지 & PC 조작 힌트 -->
+      <div class="hud-bottom-center">
+        <div class="hud-card input-gauge-card" aria-label="스틱 입력 게이지">
+          <div class="mini-stick" title="왼스틱: 스로틀 / 요">
+            <span class="mini-axis-h"></span>
+            <span class="mini-axis-v"></span>
+            <span id="gauge-left-dot" class="mini-dot"></span>
+            <span class="mini-label">THR/YAW</span>
+          </div>
+          <div class="gauge-meta">
+            <span id="hud-input-source" class="source-badge">KEY</span>
+            <span id="hud-gamepad-dot" class="gamepad-dot" title="게임패드 연결 상태"></span>
+          </div>
+          <div class="mini-stick" title="오른스틱: 피치 / 롤">
+            <span class="mini-axis-h"></span>
+            <span class="mini-axis-v"></span>
+            <span id="gauge-right-dot" class="mini-dot"></span>
+            <span class="mini-label">PIT/ROL</span>
+          </div>
+        </div>
+        <div class="key-hint">
+          W/S 상승·하강 · A/D 좌·우회전 · ↑↓←→ 전후좌우 · C 카메라 · R 리셋
+        </div>
+      </div>
+
+      <!-- 모바일 가상 듀얼 스틱 (Mode 2) -->
+      <div id="touch-controls" class="touch-controls" aria-label="가상 듀얼 스틱">
+        <div id="stick-left-zone" class="stick-zone left">
+          <div class="stick-base">
+            <div class="stick-crosshair"></div>
+            <div id="stick-left-knob" class="stick-knob"></div>
+            <span class="stick-tag top">상승</span>
+            <span class="stick-tag bottom">하강</span>
+            <span class="stick-tag left">좌회전</span>
+            <span class="stick-tag right">우회전</span>
+          </div>
+        </div>
+
+        <div id="stick-right-zone" class="stick-zone right">
+          <div class="stick-base">
+            <div class="stick-crosshair"></div>
+            <div id="stick-right-knob" class="stick-knob"></div>
+            <span class="stick-tag top">전진</span>
+            <span class="stick-tag bottom">후진</span>
+            <span class="stick-tag left">좌이동</span>
+            <span class="stick-tag right">우이동</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 설정 모달 -->
+    <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="modal-panel">
+        <div class="modal-header">
+          <h2 id="settings-title">비행 · 입력 설정</h2>
+          <button id="btn-close-settings" class="close-btn" type="button" aria-label="설정 닫기">✕</button>
+        </div>
+
+        <div class="modal-body">
+          <section class="settings-section">
+            <h3>비행 환경 (고도 유지 시네마틱 · Mode 2)</h3>
+            <label class="control-row">
+              <span>비행 속도 <strong id="val-speed" class="mono">1.0x</strong></span>
+              <input id="range-speed" type="range" min="0.5" max="1.8" step="0.1" value="1.0" />
+            </label>
+            <label class="control-row">
+              <span>풍속 <strong id="val-wind" class="mono">1.0 m/s</strong></span>
+              <input id="range-wind" type="range" min="0" max="6" step="0.5" value="1.0" />
+            </label>
+          </section>
+
+          <section class="settings-section">
+            <h3>공통 입력 보정 (InputManager)</h3>
+            <label class="control-row">
+              <span>데드존 <strong id="val-deadzone" class="mono">0.08</strong></span>
+              <input id="range-deadzone" type="range" min="0" max="0.25" step="0.01" value="0.08" />
+            </label>
+            <label class="control-row">
+              <span>감도 곡선 (Expo) <strong id="val-expo" class="mono">0.35</strong></span>
+              <input id="range-expo" type="range" min="0" max="0.8" step="0.05" value="0.35" />
+            </label>
+
+            <div class="invert-grid">
+              <label class="check-item"><input id="chk-inv-throttle" type="checkbox" /> 스로틀 반전</label>
+              <label class="check-item"><input id="chk-inv-yaw" type="checkbox" /> 요(회전) 반전</label>
+              <label class="check-item"><input id="chk-inv-pitch" type="checkbox" /> 피치(전후) 반전</label>
+              <label class="check-item"><input id="chk-inv-roll" type="checkbox" /> 롤(좌우) 반전</label>
+            </div>
+
+            <div class="calib-row">
+              <button id="btn-calibrate" class="secondary-btn" type="button">중립 캘리브레이션</button>
+              <button id="btn-calib-reset" class="secondary-btn" type="button">보정 초기화</button>
+            </div>
+            <p id="calib-status" class="help-text">현재 오프셋: 0.00 / 0.00 / 0.00 / 0.00</p>
+          </section>
+
+          <section class="settings-section">
+            <h3>장치 및 화면</h3>
+            <label class="check-item">
+              <input id="chk-show-touch" type="checkbox" />
+              PC에서도 가상 터치 스틱 표시
+            </label>
+            <p id="gamepad-status" class="help-text">게임패드: 연결되지 않음 (연결 후 아무 버튼이나 누르세요)</p>
+            <div class="rc2-notice">
+              <strong>DJI RC 2 (WebUSB)</strong>
+              <span>PC Chrome/Edge 전용 · 추후 지원</span>
+            </div>
+          </section>
+
+          <section class="settings-section">
+            <h3>조작 안내 (Mode 2)</h3>
+            <ul class="guide-list">
+              <li><code>W / S</code> : 상승 / 하강 (왼스틱 상하)</li>
+              <li><code>A / D</code> : 좌회전(반시계) / 우회전(시계) (왼스틱 좌우)</li>
+              <li><code>↑ / ↓</code> : 기수 기준 전진 / 후진 (오른스틱 상하)</li>
+              <li><code>← / →</code> : 기수 기준 좌 / 우 이동 (오른스틱 좌우)</li>
+              <li><code>C</code> : 3인칭 추격 / 1인칭 FPV 전환 · <code>R</code> : 코스 리셋</li>
+            </ul>
+          </section>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
